@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Covers development on `main` since `0.3.0` (2026-07-27).
 
+### Security
+
+- Removed a hard-coded GitHub OAuth token from `scripts/queue_70b.sh` and `scripts/queue_vllm.sh`; the scripts now push with the machine's own Git credentials. The token must also be revoked, and it remains in older history until that is rewritten.
+- Raised minimum versions past published advisories: `requests>=2.33.0`, `python-dotenv>=1.2.2`, `scikit-learn>=1.5.0`, `pytest>=9.0.3`, build `setuptools>=84.1.0`; in the `vllm` extra, `vllm>=0.32.0`, `transformers>=5.16.1`, `huggingface_hub>=1.31.0`, `tqdm>=4.66.3`. The old minimums allowed 160 known vulnerabilities; the new ones allow none known (pip-audit, 2026-12-10).
+- `scripts/publish_posit_jackjburleson.py` keeps Posit OAuth tokens and its result file in a per-user cache (`~/.cache/psych755-jjb`, mode 0700, files 0600, symlinks refused; override with `POSIT_TOKEN_CACHE_DIR`) instead of world-readable `/tmp`. Delete any old `/tmp/posit-tokens.json`.
+- Added `.github/dependabot.yml` (weekly pip and Actions updates) and `.github/workflows/ci.yml` (pytest and pip-audit on every push and PR, and weekly), with read-only permissions.
+
+### Fixed
+
+- Guided JSON decoding works on current vLLM: `predict_vllm` uses `StructuredOutputsParams` (`structured_outputs`) and falls back to `GuidedDecodingParams` on older releases. Before, recent vLLM silently dropped to the prompt-only JSON contract.
+
 ### Added
 
 - Real full-cohort vLLM v2/v3 exports committed under `exports/v2/` and `exports/v3/` (signal-first v2 packaging + 8-tier greedy v3 ablations), with pooled evaluation memo `memos/vllm_v2_v3_evaluation.qmd`
