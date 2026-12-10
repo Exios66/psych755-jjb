@@ -21,6 +21,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -271,7 +272,15 @@ def _private_cache_dir() -> Path:
         os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "psych755-jjb"
     )
     path = Path(base).expanduser()
+    # The cache directory itself must be a real directory owned by this user. A
+    # symlink or someone else's directory could redirect the tokens. Symlinks
+    # higher up the path (for example ~/.cache on /scratch) are left alone.
+    if path.is_symlink():
+        raise SystemExit(f"Refusing token cache {path}: it is a symlink")
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = path.lstat()
+    if not stat.S_ISDIR(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
+        raise SystemExit(f"Refusing token cache {path}: not a directory owned by you")
     path.chmod(0o700)
     return path
 
@@ -308,7 +317,7 @@ def load_tokens(*, force_reauth: bool = False) -> tuple[str, str | None]:
     access = os.environ.get("POSIT_CONNECT_CLOUD_ACCESS_TOKEN")
     refresh = os.environ.get("POSIT_CONNECT_CLOUD_REFRESH_TOKEN")
     token_source = "env" if access else None
-    if TOKEN_PATH.is_file():
+    if TOKEN_PATH.is_file() and not TOKEN_PATH.is_symlink():
         try:
             saved = json.loads(TOKEN_PATH.read_text(encoding="utf-8"))
             if not refresh:

@@ -58,8 +58,12 @@ run_70b "70b_transit" "vllm_prompts_transit_focus" "vllm_results_llama33_70b_ins
 echo "=== Pushing 70B results to GitHub ==="
 git add -f outputs/vllm_results_llama33_70b_instruct_awq_v2/results.csv outputs/vllm_results_llama33_70b_instruct_awq_transit_focus/results.csv
 git commit -m "vLLM 70B instruct results: v2 + transit_focus" 2>/dev/null || echo "Nothing new"
-# Push with the credentials already configured on this machine (gh auth login, a credential
-# helper or GH_TOKEN in the environment). Never write a token into this script.
-git push origin main 2>&1
+# Push with a Git credential helper configured on this machine, for example after
+# `gh auth login && gh auth setup-git`. GH_TOKEN alone does not authenticate `git push`.
+# Never write a token into this script or the remote URL.
+if ! git push origin main 2>&1; then
+    echo "Push failed. The results are committed locally; configure a credential helper" >&2
+    echo "(gh auth setup-git) and run: git push origin main" >&2
+fi
 
 echo "=== 70B jobs complete! ==="
