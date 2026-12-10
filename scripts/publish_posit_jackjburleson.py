@@ -261,7 +261,30 @@ def refresh_access_token(refresh: str) -> dict:
     )
 
 
-TOKEN_PATH = Path("/tmp/posit-tokens.json")
+def _private_cache_dir() -> Path:
+    """Per-user cache directory (mode 0700) for OAuth tokens and publish results.
+
+    Tokens used to live in /tmp/posit-tokens.json, which other users on a shared
+    machine can read and can pre-create. Override with POSIT_TOKEN_CACHE_DIR.
+    """
+    base = os.environ.get("POSIT_TOKEN_CACHE_DIR") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "psych755-jjb"
+    )
+    path = Path(base).expanduser()
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.chmod(0o700)
+    return path
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Write text so that only the current user can read it (mode 0600)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(path, 0o600)
+
+
+TOKEN_PATH = _private_cache_dir() / "posit-tokens.json"
 
 
 def clear_cached_tokens() -> None:
@@ -308,14 +331,14 @@ def load_tokens(*, force_reauth: bool = False) -> tuple[str, str | None]:
                 raise
             _log("Access token rejected (401); refreshing via refresh_token grant")
             tok = refresh_access_token(refresh)
-            TOKEN_PATH.write_text(json.dumps(tok, indent=2), encoding="utf-8")
+            _write_private(TOKEN_PATH, json.dumps(tok, indent=2))
             os.environ["POSIT_CONNECT_CLOUD_ACCESS_TOKEN"] = tok["access_token"]
             if tok.get("refresh_token"):
                 os.environ["POSIT_CONNECT_CLOUD_REFRESH_TOKEN"] = tok["refresh_token"]
             return tok["access_token"], tok.get("refresh_token")
 
     tok = device_auth()
-    TOKEN_PATH.write_text(json.dumps(tok, indent=2), encoding="utf-8")
+    _write_private(TOKEN_PATH, json.dumps(tok, indent=2))
     return tok["access_token"], tok.get("refresh_token")
 
 
@@ -526,7 +549,7 @@ def main(argv: list[str] | None = None) -> int:
         "content_id": CONTENT_ID,
         "checks": checks,
     }
-    Path("/tmp/posit-publish-result.json").write_text(json.dumps(out, indent=2, default=str))
+    _write_private(_private_cache_dir() / "posit-publish-result.json", json.dumps(out, indent=2, default=str))
     _log("UI_URL " + result["ui_url"])
     _log("SHARE_URL " + result["share_url"])
     _log("DONE")

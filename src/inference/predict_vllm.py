@@ -50,7 +50,7 @@ DEFAULT_SYSTEM_MSG = SYSTEM_PROMPT.strip()
 DEFAULT_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 PRESETS_PATH = _REPO_ROOT / "config" / "vllm_presets.yaml"
 
-# Soft JSON schema for guided decoding (vLLM GuidedDecodingParams when available).
+# Soft JSON schema for guided decoding (see _structured_json_kwargs).
 CA_JSON_SCHEMA: dict = {
     "type": "object",
     "properties": {
@@ -69,6 +69,20 @@ CA_JSON_SCHEMA: dict = {
         "self_reported_band_interpersonal",
     ],
 }
+
+
+def _structured_json_kwargs(schema: dict) -> dict:
+    """SamplingParams kwargs that constrain output to ``schema`` on this vLLM.
+
+    Raises ImportError when the installed vLLM has neither API.
+    """
+    try:
+        from vllm.sampling_params import StructuredOutputsParams  # type: ignore
+    except ImportError:
+        from vllm.sampling_params import GuidedDecodingParams  # type: ignore
+
+        return {"guided_decoding": GuidedDecodingParams(json=schema)}
+    return {"structured_outputs": StructuredOutputsParams(json=schema)}
 
 
 def load_vllm_preset(name: str, *, path: Path = PRESETS_PATH) -> dict:
@@ -365,15 +379,14 @@ def vllm_predict(
     if seed is not None:
         sampling_kwargs["seed"] = int(seed)
 
-    # Optional guided JSON (vLLM version-dependent). Falls back to soft prompt
-    # contract when GuidedDecodingParams is unavailable.
+    # Optional guided JSON. Current vLLM takes StructuredOutputsParams through
+    # `structured_outputs`; releases before it removed GuidedDecodingParams took
+    # `guided_decoding`. Falls back to the prompt-only JSON contract when neither exists.
     if getattr(model_cfg, "guided_json", False):
         try:
-            from vllm.sampling_params import GuidedDecodingParams  # type: ignore
-
-            sampling_kwargs["guided_decoding"] = GuidedDecodingParams(json=CA_JSON_SCHEMA)
+            sampling_kwargs.update(_structured_json_kwargs(CA_JSON_SCHEMA))
             print("[vLLM] Guided JSON decoding enabled")
-        except Exception as exc:  # noqa: BLE001
+        except ImportError as exc:
             print(f"[vLLM] Guided JSON unavailable ({exc}); using prompt-only JSON contract")
 
     sampling_params = SamplingParams(**sampling_kwargs)
