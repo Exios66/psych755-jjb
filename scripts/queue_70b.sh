@@ -58,9 +58,8 @@ run_70b "70b_transit" "vllm_prompts_transit_focus" "vllm_results_llama33_70b_ins
 echo "=== Pushing 70B results to GitHub ==="
 git add -f outputs/vllm_results_llama33_70b_instruct_awq_v2/results.csv outputs/vllm_results_llama33_70b_instruct_awq_transit_focus/results.csv
 git commit -m "vLLM 70B instruct results: v2 + transit_focus" 2>/dev/null || echo "Nothing new"
-GIT_REMOTE="https://148591095:gho_fg8Kf2W3jYBq2zYOD2tQ2qAk0p8VA0@github.com/Exios66/psych755-jjb.git"
-git remote set-url origin "$GIT_REMOTE"
+# Push with the credentials already configured on this machine (gh auth login, a credential
+# helper or GH_TOKEN in the environment). Never write a token into this script.
 git push origin main 2>&1
-git remote set-url origin "https://github.com/Exios66/psych755-jjb.git"
 
 echo "=== 70B jobs complete! ==="

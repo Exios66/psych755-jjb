@@ -74,9 +74,8 @@ wait_all
 echo "=== Pushing results to GitHub ==="
 git add -f outputs/vllm_results_*/results.csv
 git commit -m "vLLM inference results: batch v2+v3+transit completed" 2>/dev/null || echo "Nothing new to commit"
-GIT_REMOTE="https://148591095:gho_fg8Kf2W3jYBq2zYOD2tQ2qAk0p8VA0@github.com/Exios66/psych755-jjb.git"
-git remote set-url origin "$GIT_REMOTE"
+# Push with the credentials already configured on this machine (gh auth login, a credential
+# helper or GH_TOKEN in the environment). Never write a token into this script.
 git push origin main 2>&1
-git remote set-url origin "https://github.com/Exios66/psych755-jjb.git"
 
 echo "=== All done! ==="
