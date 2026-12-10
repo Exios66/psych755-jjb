@@ -55,6 +55,74 @@ def test_token_cache_refuses_a_planted_symlink(tmp_path, monkeypatch):
     assert target.read_text(encoding="utf-8") == "untouched"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlinks and modes")
+def test_token_cache_refuses_a_symlinked_directory(tmp_path, monkeypatch):
+    real = tmp_path / "someone_elses_dir"
+    real.mkdir(mode=0o755)
+    link = tmp_path / "cache"
+    link.symlink_to(real, target_is_directory=True)
+
+    with pytest.raises(SystemExit, match="symlink"):
+        _load_publish(monkeypatch, link)
+    assert stat.S_IMODE(real.stat().st_mode) == 0o755  # not chmod-ed through the link
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlinks")
+def test_token_cache_ignores_a_symlinked_token_file_on_read(tmp_path, monkeypatch):
+    publish = _load_publish(monkeypatch, tmp_path / "cache")
+    planted = tmp_path / "planted.json"
+    planted.write_text('{"access_token": "planted"}', encoding="utf-8")
+    publish.TOKEN_PATH.symlink_to(planted)
+    for key in ("POSIT_CONNECT_CLOUD_ACCESS_TOKEN", "POSIT_CONNECT_CLOUD_REFRESH_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    used = []
+
+    class DeviceFlow(Exception):
+        pass
+
+    def device_auth():
+        raise DeviceFlow
+
+    # With the planted file ignored there is no token, so load_tokens goes to
+    # the device OAuth flow instead of calling the API with the planted token.
+    monkeypatch.setattr(publish, "api", lambda method, path, token, *a, **k: used.append(token))
+    monkeypatch.setattr(publish, "device_auth", device_auth)
+    with pytest.raises(DeviceFlow):
+        publish.load_tokens()
+    assert used == []
+
+
+def test_json_schema_follows_the_system_prompt():
+    from ca_personas.personas import SYSTEM_PROMPT
+    from ca_personas.transit_focus import TRANSIT_FOCUS_SYSTEM_PROMPT
+    from inference.predict_vllm import (
+        CA_JSON_SCHEMA,
+        TRANSIT_JSON_SCHEMA,
+        select_json_schema,
+    )
+
+    assert select_json_schema(SYSTEM_PROMPT) == ("ca", CA_JSON_SCHEMA)
+    assert select_json_schema(TRANSIT_FOCUS_SYSTEM_PROMPT) == ("transit", TRANSIT_JSON_SCHEMA)
+    assert select_json_schema("Answer in one word.") == ("none", None)
+    assert select_json_schema(SYSTEM_PROMPT, "none") == ("none", None)
+    assert select_json_schema("anything", "transit") == ("transit", TRANSIT_JSON_SCHEMA)
+    with pytest.raises(ValueError):
+        select_json_schema(SYSTEM_PROMPT, "bogus")
+
+
+def test_transit_schema_matches_the_transit_prompt_and_parser():
+    from ca_personas.transit_ca import Q26_ORDER
+    from ca_personas.transit_focus import TRANSIT_FOCUS_SYSTEM_PROMPT
+    from inference.predict_vllm import TRANSIT_JSON_SCHEMA
+
+    props = TRANSIT_JSON_SCHEMA["properties"]
+    for field in props:
+        assert f'"{field}"' in TRANSIT_FOCUS_SYSTEM_PROMPT
+    assert props["q26_days"]["enum"] == list(Q26_ORDER)
+    for label in Q26_ORDER:
+        assert f'"{label}"' in TRANSIT_FOCUS_SYSTEM_PROMPT
+
+
 def _fake_vllm(monkeypatch, **classes):
     sampling = types.ModuleType("vllm.sampling_params")
     for name, cls in classes.items():

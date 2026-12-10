@@ -25,6 +25,7 @@ import pandas as pd
 import yaml
 
 from ca_personas.personas import SYSTEM_PROMPT
+from ca_personas.transit_ca import Q26_ORDER
 from inference.braintrust_tracing import (
     braintrust_configured,
     resolve_system_prompt,
@@ -69,6 +70,43 @@ CA_JSON_SCHEMA: dict = {
         "self_reported_band_interpersonal",
     ],
 }
+
+
+# Schema for the transit-focus prompt (ca_personas.transit_focus.TRANSIT_FOCUS_SYSTEM_PROMPT).
+TRANSIT_JSON_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "regular_transit": {"type": "boolean"},
+        "q26_days": {"type": "string", "enum": list(Q26_ORDER)},
+        "confidence": {"type": "string", "enum": ["low", "moderate", "high"]},
+    },
+    "required": ["regular_transit", "q26_days", "confidence"],
+}
+
+JSON_SCHEMAS: dict[str, dict] = {"ca": CA_JSON_SCHEMA, "transit": TRANSIT_JSON_SCHEMA}
+JSON_SCHEMA_CHOICES = ("auto", "ca", "transit", "none")
+
+
+def select_json_schema(system_msg: str, choice: str = "auto") -> tuple[str, dict | None]:
+    """Pick the guided-JSON schema that matches what the system prompt asks for.
+
+    ``auto`` reads the field names the prompt requests: the transit prompt asks
+    for ``regular_transit`` and ``q26_days``, the CA prompt for
+    ``self_reported_group_ca``. A prompt that names neither gets no schema, so
+    guided decoding can never force fields the prompt did not ask for.
+    """
+    if choice == "none":
+        return "none", None
+    if choice in JSON_SCHEMAS:
+        return choice, JSON_SCHEMAS[choice]
+    if choice != "auto":
+        raise ValueError(f"unknown json schema {choice!r}; expected one of {JSON_SCHEMA_CHOICES}")
+    text = system_msg or ""
+    if '"regular_transit"' in text and '"q26_days"' in text:
+        return "transit", TRANSIT_JSON_SCHEMA
+    if '"self_reported_group_ca"' in text:
+        return "ca", CA_JSON_SCHEMA
+    return "none", None
 
 
 def _structured_json_kwargs(schema: dict) -> dict:
@@ -382,12 +420,21 @@ def vllm_predict(
     # Optional guided JSON. Current vLLM takes StructuredOutputsParams through
     # `structured_outputs`; releases before it removed GuidedDecodingParams took
     # `guided_decoding`. Falls back to the prompt-only JSON contract when neither exists.
+    schema_name = "none"
     if getattr(model_cfg, "guided_json", False):
-        try:
-            sampling_kwargs.update(_structured_json_kwargs(CA_JSON_SCHEMA))
-            print("[vLLM] Guided JSON decoding enabled")
-        except ImportError as exc:
-            print(f"[vLLM] Guided JSON unavailable ({exc}); using prompt-only JSON contract")
+        schema_name, schema = select_json_schema(
+            getattr(model_cfg, "system_msg", "") or "",
+            getattr(model_cfg, "json_schema", "auto") or "auto",
+        )
+        if schema is None:
+            print("[vLLM] Guided JSON off: no schema matches this system prompt; using prompt-only JSON contract")
+        else:
+            try:
+                sampling_kwargs.update(_structured_json_kwargs(schema))
+                print(f"[vLLM] Guided JSON decoding enabled ({schema_name} schema)")
+            except ImportError as exc:
+                schema_name = "none"
+                print(f"[vLLM] Guided JSON unavailable ({exc}); using prompt-only JSON contract")
 
     sampling_params = SamplingParams(**sampling_kwargs)
     print(
@@ -428,6 +475,7 @@ def vllm_predict(
         "quantization": quantization,
         "tensor_parallel_size": tp,
         "guided_json": bool(getattr(model_cfg, "guided_json", False)),
+        "json_schema": schema_name,
     }
     bt_run = start_vllm_run(
         model=model_name,
@@ -595,6 +643,7 @@ def _model_cfg_from_args(args: argparse.Namespace) -> SimpleNamespace:
         hf_access_token_file=args.hf_access_token_file,
         seed=args.seed,
         guided_json=bool(args.guided_json),
+        json_schema=getattr(args, "json_schema", "auto"),
     )
 
 
@@ -653,7 +702,13 @@ def main(argv: list[str] | None = None) -> None:
         "--guided_json",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Enable/disable vLLM guided JSON decoding (CA schema).",
+        help="Enable/disable vLLM guided JSON decoding (schema chosen by --json_schema).",
+    )
+    ap.add_argument(
+        "--json_schema",
+        choices=JSON_SCHEMA_CHOICES,
+        default="auto",
+        help="Guided-JSON schema: auto (match the system prompt's requested fields), ca, transit or none.",
     )
     ap.add_argument(
         "--preset",
