@@ -250,8 +250,12 @@ def device_auth() -> dict:
 
 
 def refresh_access_token(refresh: str) -> dict:
-    """Exchange a refresh token for a new access token (and rotated refresh)."""
-    return post_form(
+    """Exchange a refresh token for a new access token (and rotated refresh).
+
+    A refresh token is optional in the response; when the server does not rotate
+    it, keep the old one so the cache can still refresh on the next run.
+    """
+    tok = post_form(
         f"https://{AUTH_HOST}/oauth/token",
         {
             "grant_type": "refresh_token",
@@ -260,6 +264,9 @@ def refresh_access_token(refresh: str) -> dict:
             "scope": SCOPE,
         },
     )
+    if not tok.get("refresh_token"):
+        tok = {**tok, "refresh_token": refresh}
+    return tok
 
 
 def _private_cache_dir() -> Path:
