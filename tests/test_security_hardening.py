@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import stat
 import sys
@@ -161,3 +162,24 @@ def test_guided_json_raises_import_error_without_either_api(monkeypatch):
     _fake_vllm(monkeypatch)
     with pytest.raises(ImportError):
         _structured_json_kwargs(CA_JSON_SCHEMA)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_refresh_keeps_the_old_refresh_token_when_not_rotated(tmp_path, monkeypatch):
+    publish = _load_publish(monkeypatch, tmp_path / "cache")
+    for key in ("POSIT_CONNECT_CLOUD_ACCESS_TOKEN", "POSIT_CONNECT_CLOUD_REFRESH_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    publish._write_private(
+        publish.TOKEN_PATH, '{"access_token": "expired", "refresh_token": "old-refresh"}'
+    )
+
+    def api(method, path, token, *a, **k):
+        raise SystemExit("HTTP 401 Unauthorized")
+
+    monkeypatch.setattr(publish, "api", api)
+    monkeypatch.setattr(publish, "post_form", lambda url, data: {"access_token": "fresh"})
+
+    access, refresh = publish.load_tokens()
+    assert (access, refresh) == ("fresh", "old-refresh")
+    cached = json.loads(publish.TOKEN_PATH.read_text(encoding="utf-8"))
+    assert cached["refresh_token"] == "old-refresh"
