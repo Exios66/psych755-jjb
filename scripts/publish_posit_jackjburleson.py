@@ -21,6 +21,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -249,8 +250,12 @@ def device_auth() -> dict:
 
 
 def refresh_access_token(refresh: str) -> dict:
-    """Exchange a refresh token for a new access token (and rotated refresh)."""
-    return post_form(
+    """Exchange a refresh token for a new access token (and rotated refresh).
+
+    A refresh token is optional in the response; when the server does not rotate
+    it, keep the old one so the cache can still refresh on the next run.
+    """
+    tok = post_form(
         f"https://{AUTH_HOST}/oauth/token",
         {
             "grant_type": "refresh_token",
@@ -259,9 +264,43 @@ def refresh_access_token(refresh: str) -> dict:
             "scope": SCOPE,
         },
     )
+    if not tok.get("refresh_token"):
+        tok = {**tok, "refresh_token": refresh}
+    return tok
 
 
-TOKEN_PATH = Path("/tmp/posit-tokens.json")
+def _private_cache_dir() -> Path:
+    """Per-user cache directory (mode 0700) for OAuth tokens and publish results.
+
+    Tokens used to live in /tmp/posit-tokens.json, which other users on a shared
+    machine can read and can pre-create. Override with POSIT_TOKEN_CACHE_DIR.
+    """
+    base = os.environ.get("POSIT_TOKEN_CACHE_DIR") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "psych755-jjb"
+    )
+    path = Path(base).expanduser()
+    # The cache directory itself must be a real directory owned by this user. A
+    # symlink or someone else's directory could redirect the tokens. Symlinks
+    # higher up the path (for example ~/.cache on /scratch) are left alone.
+    if path.is_symlink():
+        raise SystemExit(f"Refusing token cache {path}: it is a symlink")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = path.lstat()
+    if not stat.S_ISDIR(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
+        raise SystemExit(f"Refusing token cache {path}: not a directory owned by you")
+    path.chmod(0o700)
+    return path
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Write text so that only the current user can read it (mode 0600)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(path, 0o600)
+
+
+TOKEN_PATH = _private_cache_dir() / "posit-tokens.json"
 
 
 def clear_cached_tokens() -> None:
@@ -285,7 +324,7 @@ def load_tokens(*, force_reauth: bool = False) -> tuple[str, str | None]:
     access = os.environ.get("POSIT_CONNECT_CLOUD_ACCESS_TOKEN")
     refresh = os.environ.get("POSIT_CONNECT_CLOUD_REFRESH_TOKEN")
     token_source = "env" if access else None
-    if TOKEN_PATH.is_file():
+    if TOKEN_PATH.is_file() and not TOKEN_PATH.is_symlink():
         try:
             saved = json.loads(TOKEN_PATH.read_text(encoding="utf-8"))
             if not refresh:
@@ -308,14 +347,14 @@ def load_tokens(*, force_reauth: bool = False) -> tuple[str, str | None]:
                 raise
             _log("Access token rejected (401); refreshing via refresh_token grant")
             tok = refresh_access_token(refresh)
-            TOKEN_PATH.write_text(json.dumps(tok, indent=2), encoding="utf-8")
+            _write_private(TOKEN_PATH, json.dumps(tok, indent=2))
             os.environ["POSIT_CONNECT_CLOUD_ACCESS_TOKEN"] = tok["access_token"]
             if tok.get("refresh_token"):
                 os.environ["POSIT_CONNECT_CLOUD_REFRESH_TOKEN"] = tok["refresh_token"]
             return tok["access_token"], tok.get("refresh_token")
 
     tok = device_auth()
-    TOKEN_PATH.write_text(json.dumps(tok, indent=2), encoding="utf-8")
+    _write_private(TOKEN_PATH, json.dumps(tok, indent=2))
     return tok["access_token"], tok.get("refresh_token")
 
 
@@ -526,7 +565,7 @@ def main(argv: list[str] | None = None) -> int:
         "content_id": CONTENT_ID,
         "checks": checks,
     }
-    Path("/tmp/posit-publish-result.json").write_text(json.dumps(out, indent=2, default=str))
+    _write_private(_private_cache_dir() / "posit-publish-result.json", json.dumps(out, indent=2, default=str))
     _log("UI_URL " + result["ui_url"])
     _log("SHARE_URL " + result["share_url"])
     _log("DONE")

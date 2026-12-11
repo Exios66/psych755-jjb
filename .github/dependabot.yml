@@ -1,0 +1,16 @@
+# Weekly update PRs for Python dependencies and GitHub Actions.
+# Security updates (Dependabot alerts) are enabled separately in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
