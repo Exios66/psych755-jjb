@@ -74,9 +74,12 @@ wait_all
 echo "=== Pushing results to GitHub ==="
 git add -f outputs/vllm_results_*/results.csv
 git commit -m "vLLM inference results: batch v2+v3+transit completed" 2>/dev/null || echo "Nothing new to commit"
-GIT_REMOTE="https://148591095:***REMOVED***@github.com/Exios66/psych755-jjb.git"
-git remote set-url origin "$GIT_REMOTE"
-git push origin main 2>&1
-git remote set-url origin "https://github.com/Exios66/psych755-jjb.git"
+# Push with a Git credential helper configured on this machine, for example after
+# `gh auth login && gh auth setup-git`. GH_TOKEN alone does not authenticate `git push`.
+# Never write a token into this script or the remote URL.
+if ! git push origin main 2>&1; then
+    echo "Push failed. The results are committed locally; configure a credential helper" >&2
+    echo "(gh auth setup-git) and run: git push origin main" >&2
+fi
 
 echo "=== All done! ==="
